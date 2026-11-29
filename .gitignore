@@ -5,3 +5,4 @@ v5_conf.json
 *.exe
 webServer
 SEND_KEY.go
+ppt*
