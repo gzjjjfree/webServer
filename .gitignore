@@ -1,8 +1,25 @@
+# 构建产物
+webServer
+*.exe
+
+# 敏感配置与证书
 certs/
 server_conf.json
-acme_dns_auth*
 v5_conf.json
-*.exe
-webServer
-SEND_KEY.go
+acme_dns_auth*
+*.key
+*.pem
+.env
+.env.*
+
+# 依赖与 IDE 配置
+node_modules/
+.vscode/
+.idea/
+
+# 本地工具状态
+.kilo/
+
+# 其他
 ppt*
+logmsg/

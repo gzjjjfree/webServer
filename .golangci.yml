@@ -1,0 +1,18 @@
+# golangci-lint 配置：保守启用常用静态检查，避免一次性引入大量历史告警
+linters:
+  enable:
+    - errcheck    # 未检查的错误
+    - govet       # go vet 等价检查
+    - ineffassign # 无效赋值
+    - staticcheck # 静态分析
+    - unused      # 未使用的代码
+
+linters-settings:
+  errcheck:
+    # 日志写入等副作用函数允许显式忽略（已用 _ = 或注释说明的场景）
+    check-type-assertions: true
+
+issues:
+  # 测试文件中的临时目录/示例代码不做严格校验
+  exclude-files:
+    - .*_test\.go

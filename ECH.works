@@ -48,24 +48,50 @@ function extractEch(dnsJson) {
       const match = data.match(/ech="?([^"\s]+)"?/);
       if (match) return match[1];
 
-      // 兼容十六进制格式
+      // 兼容十六进制格式 \# <rdata长度> <hex>，按 HTTPS 记录的 DNS wire format 解析
       if (data.startsWith("\\#")) {
         const parts = data.split(" ");
         const hex = parts.slice(2).join("");
-
-        const echIndex = hex.indexOf("0005");
-        if (echIndex !== -1) {
-          const lenHex = hex.substring(echIndex + 4, echIndex + 8);
-          const len = parseInt(lenHex, 16);
-          const echHex = hex.substring(echIndex + 8, echIndex + 8 + len * 2);
-
-          const bytes = new Uint8Array(
-            echHex.match(/.{1,2}/g).map((byte) => parseInt(byte, 16))
-          );
-          return btoa(String.fromCharCode(...bytes));
-        }
+        const echHex = parseEchConfig(hex);
+        if (echHex) return echHex;
       }
     }
+  }
+  return null;
+}
+
+// 按 DNS wire format 解析 HTTPS (type 65) 记录的 rdata，提取 ECH 配置（SvcParam key=5），返回 Base64。
+// rdata 布局: [priority: 2字节][TargetName: DNS 域名 wire format][SvcParams: key(2字节)+len(2字节)+value...]
+// 不再用 hex.indexOf("0005") 盲搜，避免 rdata 中偶然出现的 "0005" 字节序列造成误匹配
+function parseEchConfig(hex) {
+  if (hex.length % 2 !== 0) return null;
+  const bytes = new Uint8Array(
+    hex.match(/.{1,2}/g).map((byte) => parseInt(byte, 16))
+  );
+
+  let i = 2; // 跳过 priority
+  // 跳过 TargetName：标签序列，每个标签为 [长度][内容]，以 0 长度标签或压缩指针结束
+  while (i < bytes.length) {
+    const b = bytes[i];
+    if ((b & 0xC0) === 0xC0) {
+      i += 2; // 压缩指针，域名到此结束
+      break;
+    }
+    if (b === 0) {
+      i += 1; // 根标签，域名结束
+      break;
+    }
+    i += 1 + b; // 跳过标签长度字节与标签内容
+  }
+
+  // 顺序遍历 SvcParams，仅当 key 恰好等于 5 时才提取
+  while (i + 4 <= bytes.length) {
+    const code = (bytes[i] << 8) | bytes[i + 1];
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (code === 5) {
+      return btoa(String.fromCharCode(...bytes.slice(i + 4, i + 4 + len)));
+    }
+    i += 4 + len;
   }
   return null;
 }

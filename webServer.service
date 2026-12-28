@@ -9,9 +9,9 @@ After=network.target
 # Linux 规定绑定 80 端口需要 root 权限
 User=root
 # 你的程序存放的目录
-WorkingDirectory=/usr/local/webServer
+WorkingDirectory=/usr/local/myserver/webServer
 # 程序执行路径
-ExecStart=/usr/local/webServer/webServer
+ExecStart=/usr/local/myserver/webServer/webServer
 # 崩溃后自动重启
 Restart=always
 
@@ -19,7 +19,7 @@ Restart=always
 WantedBy=multi-user.target
 
 # 使用复制及重新加载系统服务
-# sudo cp /usr/local/webServer/webServer.service /usr/lib/systemd/system/webServer.service
+# sudo cp /usr/local/myserver/webServer/webServer.service /usr/lib/systemd/system/webServer.service
 # sudo systemctl daemon-reload
 
 # 启动及停止服务
