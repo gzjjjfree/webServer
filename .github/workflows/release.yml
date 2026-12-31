@@ -6,8 +6,9 @@ on:
       - "v*"
   workflow_dispatch:
 
+# workflow 级默认只读；仅 publish job 需要写权限创建 release（最小权限原则）
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # --- 任务 1: 构建 命令行 (CLI) 版本 ---
@@ -20,6 +21,7 @@ jobs:
       matrix:
         include:
           - { goos: linux, goarch: amd64, ext: "" }
+          - { goos: linux, goarch: arm64, ext: "" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -27,12 +29,19 @@ jobs:
         with: { go-version-file: go.mod, cache: true }
       - name: Build
         run: |
-          OUTPUT_NAME="webServer"
+          # amd64 沿用历史资产名 webServer（兼容旧 release 与 deploy.sh 匹配）；
+          # 其他架构显式带架构后缀，避免 deploy.sh 在 ARM 机器上误下 amd64 二进制
+          if [ "${{ matrix.goarch }}" = "amd64" ]; then
+            OUTPUT_NAME="webServer"
+          else
+            OUTPUT_NAME="webServer-linux-${{ matrix.goarch }}"
+          fi
           GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
           go build -ldflags "-s -w" -o release/$OUTPUT_NAME .
       - uses: actions/upload-artifact@v4
         with:
-          name: webServer
+          # 资产名必须按架构区分，否则 matrix 各组合产物同名冲突
+          name: webServer-${{ matrix.goos }}-${{ matrix.goarch }}
           path: release/*
 
   # --- 汇总并正式发布 ---
@@ -41,12 +50,22 @@ jobs:
     needs: [build-cli]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write # 仅本 job 需要写权限（创建 release 并上传资产）
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: ./all-files
           merge-multiple: true # 将所有子任务的文件合并到一个目录
+
+      - name: Generate SHA256SUMS
+        # deploy.sh 优先使用 release 附带的 checksums 文件校验二进制完整性
+        # （GitHub API 的 digest 字段是较新特性，旧 release/旧 API 可能缺失）；
+        # 资产名 SHA256SUMS 命中 deploy.sh 的 "checksum|sha256" 匹配规则
+        run: |
+          cd all-files
+          sha256sum -- * > SHA256SUMS
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

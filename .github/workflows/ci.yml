@@ -29,9 +29,14 @@ jobs:
         run: go build ./...
 
       - name: go test
-        run: go test ./...
+        # loggz v1.0.9 起改为同步写入模型（单一互斥锁串行化全部写入，
+        # 不再有 total 非原子读 / logEnable / timestamp 无同步的旧竞态），
+        # 恢复 -race 检测
+        run: go test -race ./...
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v6
         with:
-          version: latest
+          # 固定版本保证可复现（latest 会随上游发版漂移，可能引入新告警/行为变化）；
+          # .golangci.yml 为 v1 格式配置，故固定在 v1 系列最后一个版本
+          version: v1.64.8

@@ -3,6 +3,8 @@ webServer
 *.exe
 
 # 敏感配置与证书
+# 凭据类文件（Cloudflare token、SendKey、UUID 等）统一存放于仓库外 ~/.config/webserver/（700/600 权限），
+# 以下模式仅作防误提交兜底，不应在仓库目录内新建此类文件
 certs/
 server_conf.json
 v5_conf.json

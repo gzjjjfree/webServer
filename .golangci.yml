@@ -9,10 +9,15 @@ linters:
 
 linters-settings:
   errcheck:
-    # 日志写入等副作用函数允许显式忽略（已用 _ = 或注释说明的场景）
+    # 同时检查类型断言未校验错误（a := b.(T)）；errcheck 官方合法选项，默认 false
     check-type-assertions: true
 
 issues:
-  # 测试文件中的临时目录/示例代码不做严格校验
-  exclude-files:
-    - .*_test\.go
+  # 测试文件仅放宽 errcheck/ineffassign（测试中 t.TempDir、defer Close 等
+  # 常见未检查错误/无效赋值属噪音）；govet/staticcheck/unused 仍对测试文件生效。
+  # 不再用 exclude-files 把测试文件整体排除出全部 linter
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - errcheck
+        - ineffassign

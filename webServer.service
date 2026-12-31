@@ -4,16 +4,35 @@
 [Unit]
 Description=Go Multi-Domain Web Server
 After=network.target
+# 崩溃-重启退避：60 秒窗口内最多允许 5 次重启，避免配置错误时无限快速重启
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
-# Linux 规定绑定 80 端口需要 root 权限
-User=root
+# 安全加固：以专用非 root 用户运行，仅保留绑定 80/443 端口所需的最小权限。
+# 首次部署需先创建该用户（系统账号、不可登录）：
+#   sudo useradd -r -s /usr/sbin/nologin webserver
+# 并调整部署目录属主（含 client/ 凭据目录、certs/ 私钥目录，权限仍由 chmod 600 收紧）：
+#   sudo chown -R webserver:webserver /usr/local/myserver
+User=webserver
+# 仅授予绑定 80/443 特权端口所需的 CAP_NET_BIND_SERVICE，不保留其他 root 能力
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# 禁止通过 setuid 等提权，防止进程被利用获取更高权限
+NoNewPrivileges=true
+# /usr、/boot、/etc 只读，防止被篡改；webServer 部署在 /usr/local 下，
+# 运行期需写 autocerts/、日志、Cloudflare IP 缓存，故单独放行该目录
+ProtectSystem=full
+ReadWritePaths=/usr/local/myserver/webServer
+# 独立的 /tmp 命名空间，防止与其他进程互相窥探临时文件
+PrivateTmp=true
 # 你的程序存放的目录
 WorkingDirectory=/usr/local/myserver/webServer
 # 程序执行路径
 ExecStart=/usr/local/myserver/webServer/webServer
-# 崩溃后自动重启
+# 崩溃后自动重启，重启前等待 5 秒（退避，避免崩溃循环打满 CPU/日志）
 Restart=always
+RestartSec=5s
 
 [Install]
 WantedBy=multi-user.target
@@ -24,6 +43,7 @@ WantedBy=multi-user.target
 
 # 启动及停止服务
 # sudo systemctl start webServer
+# sudo systemctl reset-failed webServer
 # sudo systemctl restart webServer
 # sudo systemctl stop webServer
 
@@ -34,5 +54,5 @@ WantedBy=multi-user.target
 # 查看运行状态
 # sudo systemctl status webServer
 
-# 代码编写完成后，使用以下命令构建 Go 程序
-# go build -o webServer webServer.go
+# 代码编写完成后，使用以下命令构建 Go 程序（多文件包，构建当前目录）
+# go build -o webServer .
