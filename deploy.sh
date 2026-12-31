@@ -412,6 +412,10 @@ case "$TARGET_ARCH" in
     *) echo "错误: 不支持的架构 $TARGET_ARCH" >&2; exit 1 ;;
 esac
 download_file "$REPO_WEBSERVER" "$WEB_PATTERN" "$WEBSERVER_DIR/webServer" "$API_URL" "exec"
+# 显式设为 755：脚本开头 umask 077 使下载文件默认 600，download_file 的
+# chmod +x 仅追加执行位（得到 700），systemd 以 webserver 用户执行时可能因
+# 权限不足报 Permission denied（status=203/EXEC），显式 755 杜绝该问题
+chmod 755 "$WEBSERVER_DIR/webServer"
 echo "webServer 已部署";
 echo
 
@@ -421,17 +425,25 @@ echo
 # 不锚定时若 release 存在 v5-result-linux-amd64-debug 等变体资产，[0] 可能取到错误文件；
 # 匹配不到时 download_file 明确报错并退出（set -e 终止部署）
 download_file "$REPO_V5RESULT" "^v5-result-linux-${TARGET_ARCH}$" "$V5RESULT_DIR/v5-result" "$API_URL" "exec"
+# 显式 755：umask 077 下下载文件默认 600，chmod +x 仅得 700，
+# 与 webServer 同理显式收紧为 755，避免 webserver 用户执行时 Permission denied
+chmod 755 "$V5RESULT_DIR/v5-result"
 echo "v5-result 已部署";
 echo
 
 # 3. 部署 v5-result-windows（锚定 .exe 后缀，正则中 . 需转义为 \.）
 download_file "$REPO_V5RESULT" "^v5-result-windows-${TARGET_ARCH}\.exe$" "$WEBSERVER_DIR/html/windows/v5-result-windows.exe" "$API_URL" "exec"
+# 显式 755：同上，避免 umask 077 导致的权限不足（该文件供 Windows 客户端下载，
+# 755 也保证任意用户可经 webServer 静态目录下载）
+chmod 755 "$WEBSERVER_DIR/html/windows/v5-result-windows.exe"
 echo "v5-result-windows 已部署";
 echo
 
 # 4. 部署 v5-result-android（Android 客户端文件放 html/android/，不与 Windows 客户端混放；
 # 该资产仅提供 arm64 构建，锚定精确匹配）
 download_file "$REPO_V5RESULT" "^v5-result-android-arm64$" "$WEBSERVER_DIR/html/android/v5-result-android" "$API_URL" "exec"
+# 显式 755：同上，避免 umask 077 导致的权限不足（供客户端下载的二进制）
+chmod 755 "$WEBSERVER_DIR/html/android/v5-result-android"
 echo "v5-result-android 已部署";
 echo
 
