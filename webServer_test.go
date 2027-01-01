@@ -16,6 +16,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -521,6 +523,61 @@ func TestClientITakesRightmostXFFFromCloudflare(t *testing.T) {
 	r2.Header.Set("X-Forwarded-For", "5.5.5.5")
 	if got := clientIP(r2, true); got != "5.5.5.5" {
 		t.Errorf("clientIP=%q, want 5.5.5.5", got)
+	}
+}
+
+// newProxy 的 Rewrite 必须以覆盖写入方式下发 X-Real-IP（clientIP 解析结果）：
+// SetXForwarded 对已有 XFF 是追加而非覆盖，客户端伪造值会留在 XFF 左侧，
+// 后端若取 XFF 最左条目做 IP 维度决策会被伪造值绕过；X-Real-IP 由本层
+// Set 覆盖，后端以其为准即不可伪造。
+func TestProxyRewriteSetsXRealIP(t *testing.T) {
+	mkReq := func(remoteAddr, xff string) *http.Request {
+		r := &http.Request{
+			Header:     make(http.Header),
+			RemoteAddr: remoteAddr,
+			URL:        &url.URL{Path: "/getapi/users"},
+			Method:     http.MethodGet,
+		}
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+	runRewrite := func(t *testing.T, in *http.Request, trustXFF bool) *httputil.ProxyRequest {
+		t.Helper()
+		proxy, err := newProxy(8080, "/getapi", false, true, trustXFF)
+		if err != nil {
+			t.Fatalf("newProxy: %v", err)
+		}
+		pr := &httputil.ProxyRequest{In: in, Out: in.Clone(context.Background())}
+		proxy.Rewrite(pr)
+		return pr
+	}
+
+	// 场景 1：CDN 模式，对端为 Cloudflare IP；XFF 为"伪造值, 真实客户端"，
+	// 且客户端同时伪造了 X-Real-IP → 必须覆盖为 XFF 最右条目（真实客户端）
+	in := mkReq("173.245.48.1:1234", "1.1.1.1, 9.8.7.6")
+	in.Header.Set("X-Real-IP", "6.6.6.6")
+	pr := runRewrite(t, in, true)
+	if got := pr.Out.Header.Get("X-Real-IP"); got != "9.8.7.6" {
+		t.Errorf("X-Real-IP=%q, want 9.8.7.6（应取 XFF 最右真实条目并覆盖伪造值）", got)
+	}
+
+	// 场景 2：直连模式（trustXFF=false），无论 XFF 与伪造 X-Real-IP 为何值，
+	// 一律以对端地址覆盖写入（源站被直连时 XFF 不可信）
+	in2 := mkReq("9.9.9.9:1234", "1.1.1.1, 2.2.2.2")
+	in2.Header.Set("X-Real-IP", "6.6.6.6")
+	pr2 := runRewrite(t, in2, false)
+	if got := pr2.Out.Header.Get("X-Real-IP"); got != "9.9.9.9" {
+		t.Errorf("X-Real-IP=%q, want 9.9.9.9（直连模式应取对端地址）", got)
+	}
+
+	// 场景 3：trustXFF=true 但对端非 Cloudflare IP（源站被直连），
+	// XFF 不可信 → 同样回退对端地址
+	in3 := mkReq("9.9.9.9:1234", "1.1.1.1, 2.2.2.2")
+	pr3 := runRewrite(t, in3, true)
+	if got := pr3.Out.Header.Get("X-Real-IP"); got != "9.9.9.9" {
+		t.Errorf("X-Real-IP=%q, want 9.9.9.9（非 CF 对端应回退对端地址）", got)
 	}
 }
 

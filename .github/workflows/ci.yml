@@ -1,10 +1,13 @@
 name: CI
 
-# 每次 push / PR 都验证构建、静态检查与单元测试（不再只在打 tag 时构建）
+# 不再在 push（上传代码）时自动构建；仅在以下场景运行：
+#   - 向 main 分支发起 pull_request 时自动验证
+#   - 手动触发（Actions 页面 "Run workflow"，或 gh workflow run ci.yml）
+# 发布构建不受影响，仍由 release.yml 在打 tag 时触发
 on:
-  push:
-    branches: ["**"]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -56,3 +56,4 @@ WantedBy=multi-user.target
 
 # 代码编写完成后，使用以下命令构建 Go 程序（多文件包，构建当前目录）
 # go build -o webServer .
+# chmod 755 /usr/local/myserver/webServer/webServer

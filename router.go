@@ -134,8 +134,10 @@ func withCDNOnly(next http.Handler) http.Handler {
 // trimPrefix 控制转发前是否裁剪请求路径中的前缀：
 //   - true（/getapi 等 API 路由）：/getapi/users → 后端收到 /users；
 //   - false（WebSocket 路由）：原样透传，后端 V2Ray 按完整路径匹配，
-//     v5_conf.json 的 wsSettings.path 必须与 prefix（即 isWs 配置值）一致
-func newProxy(port Port, prefix string, stream bool, trimPrefix bool) (*httputil.ReverseProxy, error) {
+//     v5_conf.json 的 wsSettings.path 必须与 prefix（即 isWs 配置值）一致；
+//   - trustXFF：CDN 模式（!UseAutoCert）为 true，语义与限流器一致，
+//     决定 clientIP 是否信任 XFF（详见 clientIP 注释）
+func newProxy(port Port, prefix string, stream bool, trimPrefix bool, trustXFF bool) (*httputil.ReverseProxy, error) {
 	target := fmt.Sprintf("http://127.0.0.1:%d", port)
 	targetURL, err := url.Parse(target)
 	if err != nil {
@@ -192,6 +194,15 @@ func newProxy(port Port, prefix string, stream bool, trimPrefix bool) (*httputil
 			// 安全增强：设置 X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto
 			// 它会自动移除客户端伪造的头部，并填入真实的代理链路信息
 			r.SetXForwarded()
+
+			// 关键：以覆盖写入方式下发真实客户端 IP（X-Real-IP）。
+			// 原因：SetXForwarded 对已有 XFF 是追加而非覆盖（客户端伪造值
+			// 会被挤到链路左侧），后端若按惯例取 XFF 最左条目会被伪造值
+			// 绕过其 IP 维度限流。此处用与限流器同一套 clientIP 规则
+			// （仅 CDN 模式且对端属 Cloudflare IP 段时才信任 XFF 最右条目，
+			// 其余情况取对端地址）解析出可信 IP，Set 覆盖掉客户端伪造值，
+			// 后端应以此头为准做 IP 维度决策
+			r.Out.Header.Set("X-Real-IP", clientIP(r.In, trustXFF))
 		},
 	}
 
@@ -276,24 +287,29 @@ func buildRouter(conf *Config, baseDir string) (http.Handler, error) {
 		IdleConnTimeout:     90 * time.Second,
 	}
 
+	// 是否信任 XFF：CDN 模式（非自动证书）为 true。限流器（clientIP）与
+	// 转发层（X-Real-IP 下发）共用此标志，保证两处对"真实客户端 IP"的
+	// 判定规则一致（详见 clientIP 注释）
+	trustXFF := !conf.UseAutoCert
+
 	// 初始化反向代理：WebSocket / gRPC 为流式场景（关闭缓冲），普通 API 用 100ms 刷新
-	v2rayProxy, err := newProxy(conf.V2rayPort, wsPrefix, true, false)
+	v2rayProxy, err := newProxy(conf.V2rayPort, wsPrefix, true, false, trustXFF)
 	if err != nil {
 		return nil, err
 	}
-	getProxy, err := newProxy(conf.GetApiPort, getAPIPrefix, false, true)
+	getProxy, err := newProxy(conf.GetApiPort, getAPIPrefix, false, true, trustXFF)
 	if err != nil {
 		return nil, err
 	}
-	postProxy, err := newProxy(conf.PostApiPort, postAPIPrefix, false, true)
+	postProxy, err := newProxy(conf.PostApiPort, postAPIPrefix, false, true, trustXFF)
 	if err != nil {
 		return nil, err
 	}
-	grpcProxy, err := newProxy(conf.GrpcApiPort, grpcAPIPrefix, true, true)
+	grpcProxy, err := newProxy(conf.GrpcApiPort, grpcAPIPrefix, true, true, trustXFF)
 	if err != nil {
 		return nil, err
 	}
-	searxProxy, err := newProxy(conf.SearxPort, searxPrefix, false, true)
+	searxProxy, err := newProxy(conf.SearxPort, searxPrefix, false, true, trustXFF)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +360,6 @@ func buildRouter(conf *Config, baseDir string) (http.Handler, error) {
 		burst = 1
 	}
 	limiter := newIPRateLimiter(rps, burst)
-	trustXFF := !conf.UseAutoCert
 
 	// 路由表：按顺序匹配，首个命中即转发。新增路由在此追加一行即可
 	routes := []route{
